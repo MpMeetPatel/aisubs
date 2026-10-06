@@ -6,7 +6,14 @@ export {
   type SubscriptionAuthOptions,
 } from "./auth.js";
 export { MemoryCredentialStore } from "./memory-store.js";
-export { parseChatGptUsage, parseCopilotUsage, parseGrokUsage } from "./usage.js";
+export {
+  mergeObservedUsage,
+  parseChatGptUsage,
+  parseChatGptUsageHeaders,
+  parseCopilotUsage,
+  parseCopilotUsageHeaders,
+  parseGrokUsage,
+} from "./usage.js";
 export type {
   CredentialStore,
   CoordinatedCredentialStore,

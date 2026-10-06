@@ -1,5 +1,12 @@
 import { describe, expect, test } from "vitest";
-import { parseChatGptUsage, parseCopilotUsage, parseGrokUsage } from "./usage.js";
+import {
+  mergeObservedUsage,
+  parseChatGptUsage,
+  parseChatGptUsageHeaders,
+  parseCopilotUsage,
+  parseCopilotUsageHeaders,
+  parseGrokUsage,
+} from "./usage.js";
 
 describe("normalized provider usage", () => {
   test("normalizes ChatGPT rate-limit windows and reset credits", () => {
@@ -192,5 +199,107 @@ describe("normalized provider usage", () => {
         { subscription_tier_display: "SuperGrok Heavy" },
       ),
     ).toMatchObject({ plan: "Free" });
+  });
+});
+
+describe("usage reported by responses", () => {
+  test("reads ChatGPT's rate-limit headers with the usage endpoint's meter ids", () => {
+    expect(
+      parseChatGptUsageHeaders(
+        new Headers({
+          "x-codex-primary-used-percent": "12.5",
+          "x-codex-primary-window-minutes": "300",
+          "x-codex-primary-reset-at": "1790000000",
+          "x-codex-secondary-used-percent": "40",
+          "x-codex-secondary-window-minutes": "10080",
+          "x-codex-other-primary-used-percent": "3",
+          "x-codex-other-limit-name": "GPT-5 Spark",
+        }),
+      ),
+    ).toEqual({
+      meters: [
+        {
+          id: "codex_other:primary",
+          label: "GPT-5 Spark / Limit",
+          unit: "percent",
+          percentUsed: 3,
+          resetAt: undefined,
+        },
+        {
+          id: "primary",
+          label: "5-hour limit",
+          unit: "percent",
+          percentUsed: 12.5,
+          resetAt: 1_790_000_000_000,
+        },
+        { id: "secondary", label: "Weekly", unit: "percent", percentUsed: 40, resetAt: undefined },
+      ],
+    });
+    expect(
+      parseChatGptUsageHeaders(new Headers({ "content-type": "text/event-stream" })),
+    ).toBeNull();
+  });
+
+  test("reads Copilot's quota snapshot headers like VS Code does", () => {
+    const usage = parseCopilotUsageHeaders(
+      new Headers({
+        "x-quota-snapshot-premium_interactions":
+          "ent=300&ov=0.0&ovPerm=false&rem=75&rst=2026-11-01T00%3A00%3A00Z",
+        "x-quota-snapshot-chat": "ent=-1&rem=100",
+      }),
+    );
+    // Headers come back sorted by name.
+    expect(usage?.meters).toEqual([
+      {
+        id: "chat",
+        label: "Chat credits",
+        unit: "requests",
+        included: true,
+        unlimited: true,
+        resetAt: undefined,
+      },
+      {
+        id: "premium_interactions",
+        label: "Premium requests",
+        unit: "requests",
+        used: 75,
+        limit: 300,
+        remaining: 225,
+        percentUsed: 25,
+        included: true,
+        resetAt: Date.parse("2026-11-01T00:00:00Z"),
+      },
+    ]);
+  });
+
+  test("a reading updates only the meters a usage read listed, keeping their labels", () => {
+    const base = {
+      plan: "Plus",
+      meters: [
+        { id: "primary", label: "5-hour limit", unit: "percent", percentUsed: 10 },
+        { id: "reset-credits", label: "Reset credits", unit: "credits", remaining: 1 },
+      ],
+    };
+    expect(
+      mergeObservedUsage(base, {
+        meters: [
+          { id: "primary", label: "Limit", unit: "percent", percentUsed: 30, resetAt: 5 },
+          { id: "unknown", label: "Other", unit: "percent", percentUsed: 1 },
+        ],
+      }),
+    ).toEqual({
+      plan: "Plus",
+      meters: [
+        {
+          id: "primary",
+          label: "5-hour limit",
+          unit: "percent",
+          percentUsed: 30,
+          resetAt: 5,
+          window: undefined,
+        },
+        { id: "reset-credits", label: "Reset credits", unit: "credits", remaining: 1 },
+      ],
+    });
   });
 });

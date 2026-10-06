@@ -429,3 +429,91 @@ export function parseGrokUsage(
         : undefined,
   };
 }
+
+/**
+ * The plan windows a ChatGPT (Codex) response reports in its headers, the same numbers the usage
+ * endpoint returns: `x-codex-primary-used-percent`, `-window-minutes` and `-reset-at` (unix
+ * seconds), likewise `secondary`, and other metered families as `x-<limit>-primary-…`. Meter ids
+ * match `parseChatGptUsage`, so a reading updates the meters a usage read listed.
+ */
+export function parseChatGptUsageHeaders(headers: Headers): ProviderUsageData | null {
+  const families = new Set<string>();
+  for (const name of headers.keys()) {
+    const match = /^x-(.+)-(?:primary|secondary)-used-percent$/.exec(name.toLowerCase());
+    if (match) families.add(match[1]!);
+  }
+  const meters: UsageMeter[] = [];
+  for (const family of families) {
+    for (const window of ["primary", "secondary"] as const) {
+      const prefix = `x-${family}-${window}`;
+      const percentUsed = numeric(headers.get(`${prefix}-used-percent`));
+      if (percentUsed == null) continue;
+      const minutes = numeric(headers.get(`${prefix}-window-minutes`));
+      const resetAt = timestamp(headers.get(`${prefix}-reset-at`));
+      const name = headers.get(`x-${family}-limit-name`)?.trim();
+      const label = windowLabel(minutes != null ? minutes * 60 : undefined);
+      meters.push({
+        id: family === "codex" ? window : `${family.replace(/-/g, "_")}:${window}`,
+        label: family === "codex" ? label : `${name || title(family)} / ${label}`,
+        unit: "percent",
+        percentUsed,
+        resetAt,
+      });
+    }
+  }
+  return meters.length ? { meters } : null;
+}
+
+/**
+ * The quotas a GitHub Copilot response reports in `x-quota-snapshot-<quota>` headers, as VS Code
+ * reads them: URL-encoded `ent` (entitlement, -1 unlimited), `rem` (percent remaining) and `rst`
+ * (reset time). Meter ids match `parseCopilotUsage`'s quota snapshot keys.
+ */
+export function parseCopilotUsageHeaders(headers: Headers): ProviderUsageData | null {
+  const meters: UsageMeter[] = [];
+  for (const [name, value] of headers) {
+    const match = /^x-quota-snapshot-(.+)$/.exec(name.toLowerCase());
+    if (!match) continue;
+    const params = new URLSearchParams(value);
+    const entitlement = numeric(params.get("ent"));
+    const percentRemaining = numeric(params.get("rem"));
+    if (entitlement == null || percentRemaining == null) continue;
+    const id = match[1]!;
+    const resetAt = timestamp(params.get("rst"));
+    meters.push(
+      entitlement === -1
+        ? copilotMeter(id, { unlimited: true }, resetAt)
+        : copilotMeter(
+            id,
+            {
+              entitlement,
+              quota_remaining: (entitlement * percentRemaining) / 100,
+              percent_remaining: percentRemaining,
+            },
+            resetAt,
+          ),
+    );
+  }
+  return meters.length ? { meters } : null;
+}
+
+/**
+ * `base` with the meters a response reported (`observed`) replaced by id. Meters `base` doesn't
+ * list are left out: a response reports numbers, the usage read decides which meters exist.
+ */
+export function mergeObservedUsage<T extends ProviderUsageData>(
+  base: T,
+  observed: ProviderUsageData,
+): T {
+  if (!base.meters?.length || !observed.meters?.length) return base;
+  const byId = new Map(observed.meters.map((meter) => [meter.id, meter]));
+  let changed = false;
+  const meters = base.meters.map((meter) => {
+    const next = byId.get(meter.id);
+    if (!next) return meter;
+    changed = true;
+    // The read's label and unit name the meter; the response only brings its numbers.
+    return { ...next, label: meter.label, unit: meter.unit, window: meter.window };
+  });
+  return changed ? { ...base, meters } : base;
+}

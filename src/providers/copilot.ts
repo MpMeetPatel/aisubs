@@ -1,5 +1,5 @@
 import type { OAuthCredential, ProviderAdapter, ProviderLogin, ProviderModel } from "../types.js";
-import { copilotPlanName, parseCopilotUsage } from "../usage.js";
+import { copilotPlanName, parseCopilotUsage, parseCopilotUsageHeaders } from "../usage.js";
 import {
   abortableDelay,
   bearerRequest,
@@ -483,6 +483,7 @@ export function copilotProvider(options: CopilotProviderOptions = {}): ProviderA
         headers,
       });
     },
+    usageFromResponse: (response) => parseCopilotUsageHeaders(response.headers),
     async getUsage({ credential, signal }) {
       if (!credential.refreshToken) throw new Error("GitHub token is missing");
       const domain = normalizeDomain(credential.metadata?.enterpriseDomain);

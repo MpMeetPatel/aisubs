@@ -207,6 +207,11 @@ export interface ProviderAdapter {
   refresh(credential: OAuthCredential, signal: AbortSignal): Promise<OAuthCredential>;
   authorize(request: Request, credential: OAuthCredential): Request | Promise<Request>;
   getUsage?(context: ProviderUsageContext): Promise<ProviderUsageData | null>;
+  /**
+   * Usage a model response reports about itself (rate-limit or quota headers), so meters stay
+   * current with no extra request. Only the meters the response mentions; `null` when none.
+   */
+  usageFromResponse?(response: Response): ProviderUsageData | null;
   getModels?(context: ProviderUsageContext): Promise<ProviderModel[]>;
   isPermanentRefreshError?(error: unknown): boolean;
 }

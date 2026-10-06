@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { OAuthCredential, ProviderAdapter, ProviderLogin, ProviderModel } from "../types.js";
-import { parseChatGptUsage } from "../usage.js";
+import { parseChatGptUsage, parseChatGptUsageHeaders } from "../usage.js";
 import {
   abortableDelay,
   bearerRequest,
@@ -562,6 +562,7 @@ export function chatGptProvider(options: ChatGptProviderOptions = {}): ProviderA
       }
       return response;
     },
+    usageFromResponse: (response) => parseChatGptUsageHeaders(response.headers),
     async getUsage({ fetch, signal }) {
       const response = await fetch(USAGE_URL, { headers: { accept: "application/json" }, signal });
       const raw = await responseJson(response, "ChatGPT usage");

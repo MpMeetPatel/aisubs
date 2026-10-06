@@ -14,6 +14,7 @@ import type {
   Session,
   SubscriptionAccountDetails,
 } from "./types.js";
+import { mergeObservedUsage } from "./usage.js";
 import { errorMessage } from "./utils.js";
 
 type AttemptRecord = {
@@ -124,7 +125,8 @@ export interface SubscriptionAccount {
   getAccessToken(): Promise<string>;
   fetch(input: string | URL | Request, init?: RequestInit): Promise<Response>;
   proxy(path: string, init?: RequestInit): Promise<Response>;
-  getUsage(signal?: AbortSignal): Promise<ProviderUsage | null>;
+  /** `force` reads the provider now instead of answering from the short usage cache. */
+  getUsage(signal?: AbortSignal, force?: boolean): Promise<ProviderUsage | null>;
   getModels(signal?: AbortSignal, force?: boolean): Promise<ProviderModels | null>;
   credentialSummary(): Promise<CredentialSummary>;
   details(signal?: AbortSignal): Promise<SubscriptionAccountDetails>;
@@ -141,6 +143,7 @@ export class SubscriptionAuth {
   private readonly usageInflight = new Map<string, Promise<ProviderUsage | null>>();
   private readonly modelsInflight = new Map<string, Promise<ProviderModels>>();
   private readonly metadataGenerations = new Map<string, number>();
+  private readonly usageListeners = new Set<(usage: ProviderUsage) => void>();
   private readonly refreshTimeoutMs: number;
   private readonly usageCacheTtlMs: number;
   private readonly modelsCacheTtlMs: number;
@@ -628,6 +631,42 @@ export class SubscriptionAuth {
     return { session, credential, usage, models };
   }
 
+  /**
+   * Calls `listener` with the usage each provider response reports about itself (for example
+   * ChatGPT's rate-limit headers): only the meters that response mentions, as of its arrival.
+   * The cached usage snapshot is updated too. Returns the unsubscribe function.
+   */
+  onUsage(listener: (usage: ProviderUsage) => void): () => void {
+    this.usageListeners.add(listener);
+    return () => this.usageListeners.delete(listener);
+  }
+
+  private observeUsage(
+    adapter: ProviderAdapter,
+    provider: ProviderId,
+    accountKey: string,
+    response: Response,
+  ): void {
+    let data: ReturnType<NonNullable<ProviderAdapter["usageFromResponse"]>>;
+    try {
+      data = adapter.usageFromResponse?.(response) ?? null;
+    } catch {
+      return;
+    }
+    if (!data) return;
+    const usage: ProviderUsage = { provider, accountKey, asOf: Date.now(), ...data };
+    const scope = credentialKey(provider, accountKey);
+    const cached = this.usageCache.get(scope);
+    if (cached?.value) {
+      cached.value = { ...mergeObservedUsage(cached.value, usage), asOf: usage.asOf };
+    }
+    for (const listener of this.usageListeners) {
+      try {
+        listener(usage);
+      } catch {}
+    }
+  }
+
   async fetch(
     provider: ProviderId,
     input: string | URL | Request,
@@ -644,6 +683,7 @@ export class SubscriptionAuth {
       headers.set("cache-control", "no-store");
       const request = new Request(authorized, { cache: "no-store", headers });
       const response = await globalThis.fetch(request);
+      this.observeUsage(adapter, provider, accountKey, response);
       return adapter.normalizeResponse?.(request, response) ?? response;
     };
     if (adapter.supportsFetch === false) {
@@ -715,11 +755,17 @@ export class SubscriptionAuth {
     provider: ProviderId,
     account = DEFAULT_ACCOUNT,
     callerSignal?: AbortSignal,
+    force = false,
   ): Promise<ProviderUsage | null> {
     const adapter = this.adapter(provider);
     if (!adapter.getUsage) return null;
     const accountKey = normalizeAccountKey(account);
     const scope = credentialKey(provider, accountKey);
+    if (force) {
+      this.usageCache.delete(scope);
+      this.usageInflight.delete(scope);
+      this.metadataGenerations.set(scope, (this.metadataGenerations.get(scope) ?? 0) + 1);
+    }
     return this.cachedMetadata(
       this.usageCache,
       this.usageInflight,
@@ -787,7 +833,7 @@ export class SubscriptionAuth {
       getAccessToken: () => this.getAccessToken(provider, accountKey),
       fetch: (input, init) => this.fetch(provider, input, init, accountKey),
       proxy: (path, init) => this.proxy(provider, accountKey, path, init),
-      getUsage: (signal) => this.getUsage(provider, accountKey, signal),
+      getUsage: (signal, force) => this.getUsage(provider, accountKey, signal, force),
       getModels: (signal, force) => this.getModels(provider, accountKey, signal, force),
       credentialSummary: () => this.credentialSummary(provider, accountKey),
       details: (signal) => this.details(provider, accountKey, signal),

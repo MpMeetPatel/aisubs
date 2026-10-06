@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 - 2026-10-06
+
+- Add `SubscriptionAuth.onUsage(listener)`: usage that provider responses report about
+  themselves, with no extra request. ChatGPT reads its `x-codex-*` rate-limit headers and
+  GitHub Copilot its `x-quota-snapshot-*` headers; the cached usage snapshot follows along.
+- Add the `usageFromResponse` adapter hook, plus `parseChatGptUsageHeaders`,
+  `parseCopilotUsageHeaders` and `mergeObservedUsage`.
+- `getUsage` (and `SubscriptionAccount.getUsage`) take `force` to bypass the usage cache.
+
 ## 0.4.0 - 2026-10-06
 
 - Breaking: removed the Claude subscription provider, the `aisubs/providers/claude`

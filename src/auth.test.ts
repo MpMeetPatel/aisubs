@@ -182,6 +182,47 @@ describe("SubscriptionAuth", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  test("reports usage from provider responses and keeps the cached snapshot current", async () => {
+    const getUsage = vi.fn(async () => ({
+      meters: [{ id: "primary", label: "5-hour limit", unit: "percent", percentUsed: 10 }],
+    }));
+    const auth = new SubscriptionAuth(new MemoryCredentialStore(), [
+      adapter({
+        getUsage,
+        usageFromResponse: (response) => {
+          const used = response.headers.get("x-used");
+          return used
+            ? { meters: [{ id: "primary", label: "", unit: "", percentUsed: Number(used) }] }
+            : null;
+        },
+      }),
+    ]);
+    await (await auth.signIn("test")).wait();
+    await auth.getUsage("test");
+    const seen: unknown[] = [];
+    const stop = auth.onUsage((usage) => seen.push(usage));
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(
+      async () => new Response("{}", { headers: { "x-used": "42" } }),
+    ) as unknown as typeof fetch;
+    try {
+      await auth.fetch("test", "https://example.test/responses");
+    } finally {
+      globalThis.fetch = realFetch;
+      stop();
+    }
+    expect(seen).toMatchObject([
+      { provider: "test", accountKey: "default", meters: [{ id: "primary", percentUsed: 42 }] },
+    ]);
+    // Answered from the cache, with the response's number and the read's label.
+    expect((await auth.getUsage("test"))?.meters).toEqual([
+      { id: "primary", label: "5-hour limit", unit: "percent", percentUsed: 42 },
+    ]);
+    expect(getUsage).toHaveBeenCalledTimes(1);
+    await auth.getUsage("test", "default", undefined, true);
+    expect(getUsage).toHaveBeenCalledTimes(2);
+  });
+
   test("refreshes and retries exactly once after a 401", async () => {
     const store = new MemoryCredentialStore();
     await store.modify("test", () => ({ accessToken: "old", expiresAt: Date.now() + 60_000 }));
