@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 - 2026-10-06
+
+- Breaking: removed the Claude subscription provider, the `aisubs/providers/claude`
+  entrypoint, and `"claude"` from `ProviderId`. Anthropic Messages translation
+  stays available for providers that serve Claude models over `/messages`
+  (for example GitHub Copilot).
+- Stored credentials left over from the removed provider are ignored and do not
+  affect other providers.
+
 ## 0.3.10 - 2026-09-22
 
 - Cache the resolved OpenCode compatibility version for one hour and deduplicate

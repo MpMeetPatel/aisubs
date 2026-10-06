@@ -14,7 +14,7 @@ describe("account keys", () => {
       account("chatgpt", "default"),
       account("chatgpt", "account-2"),
       account("chatgpt", "account-4"),
-      account("claude", "account-3"),
+      account("copilot", "account-3"),
       account("chatgpt", "account-3", false),
     ];
     expect(nextAccountKey(sessions, "chatgpt")).toBe("account-3");

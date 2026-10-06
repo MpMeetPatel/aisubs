@@ -1,6 +1,6 @@
 {
   "name": "aisubs",
-  "version": "0.3.10",
+  "version": "0.4.0",
   "description": "Connect AI provider accounts and use those subscriptions from any local tool or as api.",
   "keywords": [
     "ai",
@@ -8,7 +8,6 @@
     "ai-subscription-to-api",
     "ai-subscriptions",
     "ai-subtoapi",
-    "anthropic",
     "chatgpt",
     "github-copilot",
     "grok",
@@ -66,10 +65,6 @@
     "./providers/chatgpt": {
       "types": "./dist/providers/chatgpt.d.ts",
       "import": "./dist/providers/chatgpt.js"
-    },
-    "./providers/claude": {
-      "types": "./dist/providers/claude.d.ts",
-      "import": "./dist/providers/claude.js"
     },
     "./providers/copilot": {
       "types": "./dist/providers/copilot.d.ts",

@@ -1,4 +1,4 @@
-export type ProviderId = "chatgpt" | "claude" | "copilot" | "grok" | (string & {});
+export type ProviderId = "chatgpt" | "copilot" | "grok" | (string & {});
 export type LoginMode = "browser" | "device" | "external-token" | "external-cli" | "api-key";
 
 export interface OAuthCredential {

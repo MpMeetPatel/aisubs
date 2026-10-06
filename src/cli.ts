@@ -4,7 +4,6 @@ import { join, resolve } from "node:path";
 import { createSubscriptionAuth } from "./auth.js";
 import { createSubscriptionAuthDashboardServer } from "./dashboard.js";
 import { chatGptProvider } from "./providers/chatgpt.js";
-import { claudeProvider } from "./providers/claude.js";
 import { copilotProvider } from "./providers/copilot.js";
 import { grokProvider } from "./providers/grok.js";
 import { openCodeGoProvider, openCodeZenProvider } from "./providers/opencode.js";
@@ -70,7 +69,6 @@ async function main(): Promise<void> {
     store,
     providers: [
       chatGptProvider(),
-      claudeProvider(),
       copilotProvider(),
       grokProvider(),
       openCodeGoProvider(),

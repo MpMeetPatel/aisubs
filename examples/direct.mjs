@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { createSubscriptionAuth } from "aisubs";
 import { SqliteCredentialStore } from "aisubs/node";
 import { chatGptProvider } from "aisubs/providers/chatgpt";
-import { claudeProvider } from "aisubs/providers/claude";
 import { copilotProvider } from "aisubs/providers/copilot";
 import { grokProvider } from "aisubs/providers/grok";
 import { openCodeGoProvider, openCodeZenProvider } from "aisubs/providers/opencode";
@@ -12,7 +11,6 @@ const provider = process.argv[2] ?? "chatgpt";
 const accountKey = process.argv[3] ?? "default";
 const providers = [
   chatGptProvider(),
-  claudeProvider(),
   copilotProvider(),
   grokProvider(),
   openCodeGoProvider(),

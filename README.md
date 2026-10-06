@@ -49,7 +49,7 @@ key: reveal it, copy it, or deliberately regenerate it there.
 The default URL is `http://127.0.0.1:4319`. Credentials and the API key are stored
 under `~/.aisubs` and reused on later starts.
 
-Supported subscription/account providers are ChatGPT, Claude, GitHub Copilot,
+Supported subscription/account providers are ChatGPT, GitHub Copilot,
 Grok, OpenCode Go, and OpenCode Zen. Google `generateContent` is a supported
 wire protocol only for Google models surfaced by one of those connected
 providers; AISubs does not connect or claim a Google subscription account.
@@ -179,7 +179,7 @@ a pass-through, which preserves provider-specific fields and streaming events.
 | ---------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------- |
 | OpenAI Responses                   | `http://127.0.0.1:4319/aisubs/chatgpt/default/v1/responses`                            | `POST /responses`                       |
 | OpenAI-compatible Chat Completions | `http://127.0.0.1:4319/aisubs/chatgpt/default/v1/chat/completions`                     | `POST /chat/completions`                |
-| Anthropic Messages                 | `http://127.0.0.1:4319/aisubs/claude/default/v1/messages`                              | `POST /messages`                        |
+| Anthropic Messages                 | `http://127.0.0.1:4319/aisubs/copilot/default/v1/messages`                             | `POST /messages`                        |
 | Google generateContent             | `http://127.0.0.1:4319/aisubs/opencode-zen/default/v1/models/MODEL_ID:generateContent` | `POST /models/MODEL_ID:generateContent` |
 | Model discovery                    | `http://127.0.0.1:4319/aisubs/chatgpt/default/v1/models`                               | `GET /models`                           |
 | Model details                      | `http://127.0.0.1:4319/aisubs/chatgpt/default/v1/models/MODEL_ID`                      | `GET /models/MODEL_ID`                  |
@@ -271,7 +271,7 @@ bun add @anthropic-ai/sdk
 import Anthropic from "@anthropic-ai/sdk";
 
 const client = new Anthropic({
-  baseURL: "http://127.0.0.1:4319/aisubs/claude/team",
+  baseURL: "http://127.0.0.1:4319/aisubs/copilot/github",
   apiKey: process.env.AISUBS_API_KEY,
 });
 
@@ -403,7 +403,7 @@ curl "http://127.0.0.1:4319/aisubs/grok/personal/v1/chat/completions" \
 Anthropic Messages:
 
 ```bash
-curl "http://127.0.0.1:4319/aisubs/claude/team/v1/messages" \
+curl "http://127.0.0.1:4319/aisubs/copilot/github/v1/messages" \
   -H "x-api-key: $AISUBS_API_KEY" \
   -H "anthropic-version: 2023-06-01" \
   -H "Content-Type: application/json" \
@@ -472,9 +472,8 @@ if (!response.ok) throw new Error(await response.text());
 for await (const chunk of response.body ?? []) process.stdout.write(Buffer.from(chunk));
 ```
 
-Available provider factories are `chatGptProvider()`, `claudeProvider()`,
-`copilotProvider()`, `grokProvider()`, `openCodeGoProvider()`, and
-`openCodeZenProvider()`.
+Available provider factories are `chatGptProvider()`, `copilotProvider()`,
+`grokProvider()`, `openCodeGoProvider()`, and `openCodeZenProvider()`.
 
 `getModels()` is cached for five minutes and `getUsage()` for 15 seconds by
 default, with concurrent calls deduplicated. Account changes invalidate both.
@@ -501,7 +500,6 @@ Useful account methods:
 import { createSubscriptionAuth } from "aisubs";
 import { SqliteCredentialStore } from "aisubs/node";
 import { chatGptProvider } from "aisubs/providers/chatgpt";
-import { claudeProvider } from "aisubs/providers/claude";
 import { copilotProvider } from "aisubs/providers/copilot";
 import { grokProvider } from "aisubs/providers/grok";
 import { openCodeGoProvider, openCodeZenProvider } from "aisubs/providers/opencode";
@@ -510,7 +508,6 @@ const subscriptions = createSubscriptionAuth({
   store: new SqliteCredentialStore("./data/aisubs.db"),
   providers: [
     chatGptProvider(),
-    claudeProvider(),
     copilotProvider(),
     grokProvider(),
     openCodeGoProvider(),
@@ -526,7 +523,6 @@ ID and a local account name:
 
 ```js
 const chatgpt = subscriptions.account("chatgpt", "personal");
-const claude = subscriptions.account("claude", "team");
 const copilot = subscriptions.account("copilot", "github");
 const grok = subscriptions.account("grok", "personal");
 const go = subscriptions.account("opencode-go", "team");
@@ -609,14 +605,13 @@ import { createSubscriptionAuth } from "aisubs";
 import { createSubscriptionAuthServer } from "aisubs/http";
 import { SqliteApiKeyStore, SqliteCredentialStore } from "aisubs/node";
 import { chatGptProvider } from "aisubs/providers/chatgpt";
-import { claudeProvider } from "aisubs/providers/claude";
 
 const directory = join(homedir(), ".aisubs");
 const database = join(directory, "aisubs.db");
 const apiKey = await new SqliteApiKeyStore(database).readOrCreate();
 const auth = createSubscriptionAuth({
   store: new SqliteCredentialStore(database),
-  providers: [chatGptProvider(), claudeProvider()],
+  providers: [chatGptProvider()],
 });
 
 const server = await createSubscriptionAuthServer({ auth, apiKey, port: 4319 });

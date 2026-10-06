@@ -2,7 +2,6 @@ import { describe, expect, test, vi } from "vitest";
 import { createServer } from "node:net";
 import type { OAuthCredential } from "../types.js";
 import { chatGptProvider } from "./chatgpt.js";
-import { claudeProvider } from "./claude.js";
 import { copilotProvider } from "./copilot.js";
 import { grokProvider } from "./grok.js";
 import { openCodeGoProvider, openCodeZenProvider, parseOpenCodeGoUsage } from "./opencode.js";
@@ -275,6 +274,32 @@ describe("built-in subscription providers", () => {
     } finally {
       if (blocker.listening) blocker.close();
     }
+  });
+
+  test("ChatGPT lists models for the published Codex release, not a pinned one", async () => {
+    let lookups = 0;
+    const provider = chatGptProvider({
+      fetch: async (input) => {
+        if (String(input).includes("registry.npmjs.org")) {
+          lookups += 1;
+          return Response.json({ version: "0.999.0" });
+        }
+        return new Response("", { status: 404 });
+      },
+    });
+    const versions: Array<string | null> = [];
+    const context = {
+      credential: { accessToken: "secret", expiresAt: Date.now() + 60_000 },
+      signal: new AbortController().signal,
+      fetch: async (input: string | URL | Request) => {
+        versions.push(new URL(String(input)).searchParams.get("client_version"));
+        return Response.json({ models: [] });
+      },
+    };
+    await Promise.all([provider.getModels!(context), provider.getModels!(context)]);
+    await provider.getModels!(context);
+    expect(versions).toEqual(["0.999.0", "0.999.0", "0.999.0"]);
+    expect(lookups).toBe(1);
   });
 
   test("ChatGPT maps the account model catalog to safe common fields", async () => {
@@ -866,88 +891,6 @@ describe("built-in subscription providers", () => {
       account: { id: "user-1", email: "ada@example.com", plan: "Free" },
     });
     expect(fetcher.mock.calls[0]?.[0]).toContain("/user?include=subscription");
-  });
-
-  test("Claude completes browser OAuth, refreshes rotating credentials, and discovers models", async () => {
-    let exchangeSignal: AbortSignal | null | undefined;
-    const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith("/models")) {
-        return Response.json({ data: [{ id: "returned-by-anthropic", display_name: "From API" }] });
-      }
-      if (url.endsWith("/oauth/token")) exchangeSignal = init?.signal;
-      return Response.json({
-        access_token: "access-token",
-        refresh_token: "refresh-token",
-        expires_in: 3600,
-        organization: { uuid: "org-1", name: "Research" },
-        subscription_type: "max",
-      });
-    });
-    const provider = claudeProvider({ fetch: fetcher as typeof fetch });
-    const login = await provider.startLogin(new AbortController().signal);
-    expect(login.prompt.mode).toBe("browser");
-    if (login.prompt.mode !== "browser") throw new Error("Expected browser login");
-    const authorization = new URL(login.prompt.authorizationUri);
-    expect(authorization.searchParams.get("code_challenge_method")).toBe("S256");
-    const callback = new URL(authorization.searchParams.get("redirect_uri")!);
-    callback.searchParams.set("code", "authorization-code");
-    callback.searchParams.set("state", authorization.searchParams.get("state")!);
-    expect((await fetch(callback)).status).toBe(200);
-    await expect(login.complete).resolves.toMatchObject({
-      accessToken: "access-token",
-      refreshToken: "refresh-token",
-      account: { id: "org-1", label: "Research", plan: "Max" },
-    });
-    expect(exchangeSignal).toBeInstanceOf(AbortSignal);
-    await expect(
-      provider.refresh(
-        { accessToken: "expired", refreshToken: "refresh-token", expiresAt: 1 },
-        new AbortController().signal,
-      ),
-    ).resolves.toMatchObject({ accessToken: "access-token", refreshToken: "refresh-token" });
-    await expect(
-      provider.getModels!({
-        credential: {
-          accessToken: "access-token",
-          refreshToken: "refresh-token",
-          expiresAt: Date.now() + 60_000,
-        },
-        signal: new AbortController().signal,
-        fetch: fetcher as typeof fetch,
-      }),
-    ).resolves.toEqual([
-      {
-        id: "returned-by-anthropic",
-        name: "From API",
-        description: undefined,
-        contextWindow: undefined,
-        maxOutputTokens: undefined,
-        inputModalities: ["text", "image", "document"],
-        endpoints: ["messages"],
-        supportsToolCall: true,
-        available: true,
-        selectable: true,
-      },
-    ]);
-    const request = await provider.authorize(
-      new Request("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "anthropic-beta": "interleaved-thinking-2025-05-14",
-        },
-        body: JSON.stringify({ model: "claude-sonnet-4-6", messages: [] }),
-      }),
-      { accessToken: "access-token", expiresAt: Date.now() + 60_000 },
-    );
-    expect(request.headers.get("authorization")).toBe("Bearer access-token");
-    expect(request.headers.get("anthropic-beta")).toBe(
-      "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14",
-    );
-    await expect(request.json()).resolves.toMatchObject({
-      system: [{ type: "text", text: "You are Claude Code, Anthropic's official CLI for Claude." }],
-    });
   });
 
   test("never authorizes a provider token for an unrelated host", () => {

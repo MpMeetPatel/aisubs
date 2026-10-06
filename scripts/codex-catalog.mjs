@@ -11,9 +11,7 @@ const key = (
 ).trim();
 const output = process.env.CODEX_CATALOG ?? join(home, ".codex", "aisubs-catalog.json");
 const codexConfig = process.env.CODEX_CONFIG ?? join(home, ".codex", "config.toml");
-const providers = (
-  process.env.AISUBS_PROVIDERS ?? "chatgpt,claude,copilot,grok,opencode-go,opencode-zen"
-)
+const providers = (process.env.AISUBS_PROVIDERS ?? "chatgpt,copilot,grok,opencode-go,opencode-zen")
   .split(",")
   .map((value) => value.trim())
   .filter(Boolean);

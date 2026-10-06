@@ -194,7 +194,7 @@ describe("provider-neutral compatibility", () => {
     const control = { type: "ephemeral", ttl: "1h" };
     await proxyCompatible(
       value,
-      "claude",
+      "chatgpt",
       "default",
       "chat/completions",
       request({
@@ -302,7 +302,7 @@ describe("provider-neutral compatibility", () => {
     });
     const response = await proxyCompatible(
       value,
-      "claude",
+      "chatgpt",
       "default",
       "chat/completions",
       request({ model: "claude-test", messages: [{ role: "user", content: "hello" }] }),
@@ -497,7 +497,7 @@ describe("provider-neutral compatibility", () => {
 
     const response = await proxyCompatible(
       value,
-      "claude",
+      "chatgpt",
       "default",
       "chat/completions",
       request({
@@ -528,7 +528,7 @@ describe("provider-neutral compatibility", () => {
     );
 
     expect(vi.mocked(value.proxy).mock.calls[0]?.slice(0, 3)).toEqual([
-      "claude",
+      "chatgpt",
       "default",
       "messages",
     ]);
@@ -683,7 +683,7 @@ describe("provider-neutral compatibility", () => {
   test.each([
     {
       name: "Responses to Anthropic Messages",
-      provider: "claude",
+      provider: "chatgpt",
       sourcePath: "responses",
       sourceBody: { model: "model-test", input: "Hello" },
       targetEndpoint: "messages",
@@ -763,7 +763,7 @@ describe("provider-neutral compatibility", () => {
     },
     {
       name: "Google generateContent to Anthropic Messages",
-      provider: "claude",
+      provider: "chatgpt",
       sourcePath: "models/model-test:generateContent",
       sourceBody: { contents: [{ role: "user", parts: [{ text: "Hello" }] }] },
       targetEndpoint: "messages",
@@ -847,7 +847,7 @@ describe("provider-neutral compatibility", () => {
     const value = auth([{ id: "claude-test", endpoints: ["messages"] }], {});
     const response = await proxyCompatible(
       value,
-      "claude",
+      "chatgpt",
       "default",
       "responses",
       request({

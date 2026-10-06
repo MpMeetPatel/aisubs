@@ -68,6 +68,21 @@ describe("SubscriptionAuth", () => {
     await expect(first.wait()).rejects.toThrow("Login cancelled");
     expect(await auth.getAccessToken("test")).toBe("replacement");
   });
+  test("a stored credential for a removed provider does not affect other providers", async () => {
+    const store = new MemoryCredentialStore();
+    await store.modify("claude", () => ({ accessToken: "legacy", expiresAt: 4e12 }));
+    const auth = new SubscriptionAuth(store, [adapter()]);
+    await (await auth.signIn("test")).wait();
+
+    expect(auth.listProviders().map((provider) => provider.id)).toEqual(["test"]);
+    await expect(auth.listAccounts("test")).resolves.toMatchObject([
+      { provider: "test", authenticated: true },
+    ]);
+    await expect(auth.statuses()).resolves.toMatchObject([
+      { provider: "test", authenticated: true },
+    ]);
+    expect(await auth.getAccessToken("test")).toBe("signed-in");
+  });
   test("requires the host to choose storage explicitly", () => {
     const store = new MemoryCredentialStore();
     const auth = createSubscriptionAuth({ store, providers: [adapter()] });

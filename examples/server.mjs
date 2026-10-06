@@ -4,7 +4,6 @@ import { createSubscriptionAuth } from "aisubs";
 import { createSubscriptionAuthServer } from "aisubs/http";
 import { SqliteApiKeyStore, SqliteCredentialStore } from "aisubs/node";
 import { chatGptProvider } from "aisubs/providers/chatgpt";
-import { claudeProvider } from "aisubs/providers/claude";
 import { copilotProvider } from "aisubs/providers/copilot";
 import { grokProvider } from "aisubs/providers/grok";
 import { openCodeGoProvider, openCodeZenProvider } from "aisubs/providers/opencode";
@@ -16,7 +15,6 @@ const auth = createSubscriptionAuth({
   store: new SqliteCredentialStore(database),
   providers: [
     chatGptProvider(),
-    claudeProvider(),
     copilotProvider(),
     grokProvider(),
     openCodeGoProvider(),

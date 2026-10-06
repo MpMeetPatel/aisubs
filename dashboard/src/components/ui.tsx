@@ -98,10 +98,6 @@ const providerLogo: Record<string, readonly [string, string]> = {
     "border-emerald-500/40 bg-emerald-500/10",
     "text-emerald-600 dark:text-emerald-300 [mask-image:url('/logos/openai.svg')]",
   ],
-  claude: [
-    "border-orange-500/40 bg-orange-500/10",
-    "text-orange-600 dark:text-orange-300 [mask-image:url('/logos/anthropic.svg')]",
-  ],
   copilot: [
     "border-violet-500/40 bg-violet-500/10",
     "text-violet-600 dark:text-violet-300 [mask-image:url('/logos/github-copilot.svg')]",

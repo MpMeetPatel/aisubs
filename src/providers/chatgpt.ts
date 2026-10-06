@@ -24,6 +24,10 @@ const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
 const MODELS_URL = "https://chatgpt.com/backend-api/codex/models";
 const OPENAI_MODELS_URL = "https://developers.openai.com/api/docs/models";
+const CODEX_RELEASE_URL = "https://registry.npmjs.org/@openai/codex/latest";
+/** Used only when the published Codex release cannot be looked up. */
+const FALLBACK_COMPATIBILITY_VERSION = "0.154.0";
+const COMPATIBILITY_VERSION_TTL_MS = 60 * 60_000;
 const EXPIRY_SKEW_MS = 5 * 60_000;
 const BROWSER_LOGIN_TIMEOUT_MS = 10 * 60_000;
 const BROWSER_CALLBACK_PORTS = [1455, 1457] as const;
@@ -232,8 +236,39 @@ export interface ChatGptProviderOptions {
 
 export function chatGptProvider(options: ChatGptProviderOptions = {}): ProviderAdapter {
   const clientId = options.clientId ?? DEFAULT_CLIENT_ID;
-  const compatibilityVersion = options.compatibilityVersion ?? "0.154.0";
   const fetcher = options.fetch ?? globalThis.fetch;
+  // The models endpoint hides every model whose minimal Codex client version is
+  // newer than `client_version`, so a pinned version silently freezes the catalog.
+  // Track the published Codex release instead.
+  let versionCache: { value: string; expiresAt: number } | undefined;
+  let versionRequest: Promise<string> | undefined;
+  const compatibilityVersion = async (): Promise<string> => {
+    if (options.compatibilityVersion) return options.compatibilityVersion;
+    if (versionCache && Date.now() < versionCache.expiresAt) return versionCache.value;
+    versionRequest ??= (async () => {
+      let value = versionCache?.value ?? FALLBACK_COMPATIBILITY_VERSION;
+      try {
+        const response = await fetcher(CODEX_RELEASE_URL, {
+          headers: { accept: "application/json" },
+          // Shared by concurrent callers, so it gets its own deadline, not theirs.
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!response.ok) throw new Error(`Codex version lookup failed: ${response.status}`);
+        const raw: unknown = await response.json();
+        const version = isRecord(raw) ? stringValue(raw.version) : undefined;
+        if (!version || !/^\d+\.\d+\.\d+/.test(version))
+          throw new Error("Codex version lookup returned no release version");
+        value = version;
+      } catch {
+        // Keep the last known (or fallback) version; retry after the TTL.
+      }
+      versionCache = { value, expiresAt: Date.now() + COMPATIBILITY_VERSION_TTL_MS };
+      return value;
+    })().finally(() => {
+      versionRequest = undefined;
+    });
+    return versionRequest;
+  };
   // Routing tokens belong to one account/session/turn, never to the whole provider.
   const turnStates = new Map<string, { token: string; expiresAt: number }>();
   const turnKey = (request: Request, accountId: string | undefined) => {
@@ -508,7 +543,7 @@ export function chatGptProvider(options: ChatGptProviderOptions = {}): ProviderA
       return bearerRequest(request, credential, {
         "chatgpt-account-id": accountId,
         originator: "aisubs",
-        "user-agent": `aisubs/${compatibilityVersion}`,
+        "user-agent": `aisubs/${options.compatibilityVersion ?? versionCache?.value ?? FALLBACK_COMPATIBILITY_VERSION}`,
         ...(state && state.expiresAt > Date.now() && !request.headers.has("x-codex-turn-state")
           ? { "x-codex-turn-state": state.token }
           : {}),
@@ -542,7 +577,7 @@ export function chatGptProvider(options: ChatGptProviderOptions = {}): ProviderA
     },
     async getModels({ fetch, signal }) {
       const url = new URL(MODELS_URL);
-      url.searchParams.set("client_version", compatibilityVersion);
+      url.searchParams.set("client_version", await compatibilityVersion());
       const response = await fetch(url, { headers: { accept: "application/json" }, signal });
       const raw = await responseJson(response, "ChatGPT models");
       const models = Array.isArray(raw.models) ? raw.models : [];

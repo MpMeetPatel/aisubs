@@ -1538,7 +1538,6 @@ function streamAnthropic(result: CompletionResult): Response {
 
 const DEFAULT_PROTOCOL: Record<string, WireProtocol> = {
   chatgpt: "responses",
-  claude: "messages",
   copilot: "chat/completions",
   grok: "chat/completions",
   "opencode-go": "chat/completions",

@@ -37,7 +37,6 @@ export function modelApi(provider: Provider, model?: ProviderModel): ModelApi {
 
 function providerFactoryName(provider: Provider): string | undefined {
   if (provider.id === "chatgpt") return "chatGptProvider";
-  if (provider.id === "claude") return "claudeProvider";
   if (provider.id === "copilot") return "copilotProvider";
   if (provider.id === "grok") return "grokProvider";
   if (provider.id === "opencode-go") return "openCodeGoProvider";
@@ -65,7 +64,7 @@ Base URL: ${base}
 API key: <copy from the AISubs dashboard>
 Model: ${model}
 Endpoint: POST /chat/completions`,
-      note: "Use this setup even when the subscription is Claude, ChatGPT, Copilot, Grok, or OpenCode. AISubs selects and translates to the model's native protocol.",
+      note: "Use this setup even when the subscription is ChatGPT, Copilot, Grok, or OpenCode. AISubs selects and translates to the model's native protocol.",
     },
     {
       id: "openai-compatible",
@@ -137,34 +136,6 @@ console.log(catalog?.models);`,
       : []),
   ];
   const withUniversal = (native: Snippet[]) => [...universal, ...native];
-  if (provider.id === "claude") {
-    return withUniversal([
-      {
-        id: "anthropic",
-        label: "Anthropic SDK",
-        install: "nub install @anthropic-ai/sdk",
-        code: `import Anthropic from "@anthropic-ai/sdk";\n\nconst client = new Anthropic({ baseURL: "${anthropicSdkBase}", apiKey: process.env.${env} });\nconst message = await client.messages.create({\n  model: "${model}",\n  max_tokens: 1024,\n  messages: [{ role: "user", content: "Hello from AISubs" }],\n});\n\nconsole.log(message.content);`,
-        note: "AISubs accepts the SDK's local x-api-key header, removes it, and adds your Claude OAuth credential only for Anthropic.",
-      },
-      {
-        id: "vercel",
-        label: "Vercel AI SDK",
-        install: "nub install ai @ai-sdk/anthropic",
-        code: `import { createAnthropic } from "@ai-sdk/anthropic";\nimport { generateText } from "ai";\n\nconst account = createAnthropic({ baseURL: "${base}", apiKey: process.env.${env} });\nconst { text } = await generateText({ model: account("${model}"), prompt: "Hello from AISubs" });\n\nconsole.log(text);`,
-      },
-      {
-        id: "curl",
-        label: "cURL",
-        code: `curl "${base}/messages" \\\n  -H "x-api-key: $${env}" \\\n  -H "anthropic-version: 2023-06-01" \\\n  -H "content-type: application/json" \\\n  -d '{"model":"${model}","max_tokens":1024,"messages":[{"role":"user","content":"Hello from AISubs"}]}'`,
-      },
-      {
-        id: "claude-code",
-        label: "Claude Code",
-        code: `claude -p \\\n  --model ${model} \\\n  --output-format stream-json \\\n  --verbose \\\n  "Hello from AISubs"`,
-        note: "Optional: Claude Code remains available independently of AISubs.",
-      },
-    ]);
-  }
   const api = modelApi(provider, selectedModel);
   if (api === "messages") {
     return withUniversal([
