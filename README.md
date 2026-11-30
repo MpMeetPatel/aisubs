@@ -482,16 +482,17 @@ an in-process application needs different metadata freshness.
 
 Useful account methods:
 
-| Method               | Purpose                                                |
-| -------------------- | ------------------------------------------------------ |
-| `status()`           | Check whether the account is connected                 |
-| `signIn(options?)`   | Start browser, device-code, or API-key sign-in         |
-| `signOut()`          | Remove the account's locally stored credential         |
-| `getModels()`        | Read the current provider model catalog                |
-| `getUsage()`         | Read current provider usage when available             |
-| `details()`          | Read safe identity, credential, usage, and model data  |
-| `fetch(url, init?)`  | Send an authorized request to an allowed provider host |
-| `proxy(path, init?)` | Send a provider-native request without handling tokens |
+| Method                | Purpose                                                  |
+| --------------------- | -------------------------------------------------------- |
+| `status()`            | Check whether the account is connected                   |
+| `signIn(options?)`    | Start browser, device-code, or API-key sign-in           |
+| `signOut()`           | Remove the account's locally stored credential           |
+| `getModels()`         | Read the current provider model catalog                  |
+| `getUsage()`          | Read current provider usage when available               |
+| `useResetCredit(use)` | Spend a ChatGPT usage-limit reset listed by `getUsage()` |
+| `details()`           | Read safe identity, credential, usage, and model data    |
+| `fetch(url, init?)`   | Send an authorized request to an allowed provider host   |
+| `proxy(path, init?)`  | Send a provider-native request without handling tokens   |
 
 <details>
 <summary><strong>Configure every provider and custom credential storage</strong></summary>

@@ -11,6 +11,8 @@ import type {
   ProviderModels,
   ProviderSummary,
   ProviderUsage,
+  ResetCreditResult,
+  ResetCreditUse,
   Session,
   SubscriptionAccountDetails,
 } from "./types.js";
@@ -128,6 +130,8 @@ export interface SubscriptionAccount {
   /** `force` reads the provider now instead of answering from the short usage cache. */
   getUsage(signal?: AbortSignal, force?: boolean): Promise<ProviderUsage | null>;
   getModels(signal?: AbortSignal, force?: boolean): Promise<ProviderModels | null>;
+  /** Spend one reset credit; the next `getUsage` reads the provider again. */
+  useResetCredit(use: ResetCreditUse, signal?: AbortSignal): Promise<ResetCreditResult>;
   credentialSummary(): Promise<CredentialSummary>;
   details(signal?: AbortSignal): Promise<SubscriptionAccountDetails>;
 }
@@ -185,6 +189,7 @@ export class SubscriptionAuth {
         proxy,
         getUsage,
         getModels,
+        useResetCredit,
       }) => ({
         id,
         name,
@@ -197,6 +202,7 @@ export class SubscriptionAuth {
         supportsProxy: Boolean(proxyBaseUrl || proxy),
         supportsUsage: Boolean(getUsage),
         supportsModels: Boolean(getModels),
+        supportsResetCredits: Boolean(useResetCredit),
       }),
     );
   }
@@ -513,6 +519,7 @@ export class SubscriptionAuth {
     accountKey: string,
     scope: ProviderId,
     forceRefresh: boolean,
+    waited = false,
   ): Promise<OAuthCredential> {
     const observed = await store.readVersioned(scope);
     const credential = observed.credential;
@@ -529,21 +536,36 @@ export class SubscriptionAuth {
       expectedGeneration: observed.generation,
       claimId,
       operationId: `refresh-claim:${claimId}`,
+      staleAfterMs: this.staleClaimMs(),
     });
     if (claim === "missing") {
       throw new Error(`Not authenticated with ${provider} account ${accountKey}`);
     }
     if (claim !== "claimed") {
-      const deadline = Date.now() + this.refreshTimeoutMs;
+      // Waits out the refresh holding the claim. One that never finishes (its process stopped
+      // mid-refresh) leaves a claim the store hands over once it is older than a refresh runs.
+      const deadline = Date.now() + this.staleClaimMs();
+      let unchanged = false;
       while (Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 50));
         const latest = await store.readVersioned(scope);
-        if (latest.version === observed.version && latest.generation === observed.generation)
-          continue;
+        unchanged =
+          latest.version === observed.version && latest.generation === observed.generation;
+        if (unchanged) continue;
         if (!latest.credential || latest.credential.metadata?.reauthRequired === true) break;
         if (latest.credential.expiresAt > Date.now()) return latest.credential;
         break;
       }
+      if (unchanged && !waited)
+        return this.coordinatedCredential(
+          store,
+          adapter,
+          provider,
+          accountKey,
+          scope,
+          forceRefresh,
+          true,
+        );
       throw new Error(
         `Refresh outcome is uncertain for ${provider} account ${accountKey}; sign in again`,
       );
@@ -578,6 +600,11 @@ export class SubscriptionAuth {
     }
     this.clearMetadata(scope);
     return saved;
+  }
+
+  /** A refresh is aborted after `refreshTimeoutMs`; its claim lives a little past that. */
+  private staleClaimMs(): number {
+    return this.refreshTimeoutMs + Math.min(5_000, this.refreshTimeoutMs);
   }
 
   async getAccessToken(provider: ProviderId, account = DEFAULT_ACCOUNT): Promise<string> {
@@ -645,11 +672,12 @@ export class SubscriptionAuth {
     adapter: ProviderAdapter,
     provider: ProviderId,
     accountKey: string,
+    request: Request,
     response: Response,
   ): void {
     let data: ReturnType<NonNullable<ProviderAdapter["usageFromResponse"]>>;
     try {
-      data = adapter.usageFromResponse?.(response) ?? null;
+      data = adapter.usageFromResponse?.(response, request) ?? null;
     } catch {
       return;
     }
@@ -683,7 +711,7 @@ export class SubscriptionAuth {
       headers.set("cache-control", "no-store");
       const request = new Request(authorized, { cache: "no-store", headers });
       const response = await globalThis.fetch(request);
-      this.observeUsage(adapter, provider, accountKey, response);
+      this.observeUsage(adapter, provider, accountKey, request, response);
       return adapter.normalizeResponse?.(request, response) ?? response;
     };
     if (adapter.supportsFetch === false) {
@@ -761,11 +789,7 @@ export class SubscriptionAuth {
     if (!adapter.getUsage) return null;
     const accountKey = normalizeAccountKey(account);
     const scope = credentialKey(provider, accountKey);
-    if (force) {
-      this.usageCache.delete(scope);
-      this.usageInflight.delete(scope);
-      this.metadataGenerations.set(scope, (this.metadataGenerations.get(scope) ?? 0) + 1);
-    }
+    if (force) this.forgetUsage(scope);
     return this.cachedMetadata(
       this.usageCache,
       this.usageInflight,
@@ -784,6 +808,40 @@ export class SubscriptionAuth {
         return data ? { provider, accountKey, asOf: Date.now(), ...data } : null;
       },
     );
+  }
+
+  async useResetCredit(
+    provider: ProviderId,
+    account: string,
+    use: ResetCreditUse,
+    callerSignal?: AbortSignal,
+  ): Promise<ResetCreditResult> {
+    const adapter = this.adapter(provider);
+    if (!adapter.useResetCredit) throw new Error(`${adapter.name} has no usage resets`);
+    const accountKey = normalizeAccountKey(account);
+    const scope = credentialKey(provider, accountKey);
+    const credential = await this.credential(provider, accountKey);
+    const timeout = AbortSignal.timeout(this.refreshTimeoutMs);
+    const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
+    try {
+      return await adapter.useResetCredit(
+        {
+          credential,
+          signal,
+          fetch: (input, init) => this.fetch(provider, input, init, accountKey),
+        },
+        use,
+      );
+    } finally {
+      // Whatever happened, the cached usage may be out of date now.
+      this.forgetUsage(scope);
+    }
+  }
+
+  private forgetUsage(scope: string): void {
+    this.usageCache.delete(scope);
+    this.usageInflight.delete(scope);
+    this.metadataGenerations.set(scope, (this.metadataGenerations.get(scope) ?? 0) + 1);
   }
 
   async getModels(
@@ -835,6 +893,7 @@ export class SubscriptionAuth {
       proxy: (path, init) => this.proxy(provider, accountKey, path, init),
       getUsage: (signal, force) => this.getUsage(provider, accountKey, signal, force),
       getModels: (signal, force) => this.getModels(provider, accountKey, signal, force),
+      useResetCredit: (use, signal) => this.useResetCredit(provider, accountKey, use, signal),
       credentialSummary: () => this.credentialSummary(provider, accountKey),
       details: (signal) => this.details(provider, accountKey, signal),
     };

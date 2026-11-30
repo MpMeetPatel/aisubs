@@ -58,6 +58,7 @@ describe("subscription auth HTTP server", () => {
           supportsFetch: true,
           supportsModels: true,
           supportsProxy: false,
+          supportsResetCredits: false,
           supportsUsage: true,
         },
       ],

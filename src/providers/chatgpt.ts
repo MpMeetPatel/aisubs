@@ -1,6 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
-import type { OAuthCredential, ProviderAdapter, ProviderLogin, ProviderModel } from "../types.js";
+import type {
+  OAuthCredential,
+  ProviderAdapter,
+  ProviderLogin,
+  ProviderModel,
+  ResetCreditOutcome,
+  ResetCreditResult,
+} from "../types.js";
 import { parseChatGptUsage, parseChatGptUsageHeaders } from "../usage.js";
 import {
   abortableDelay,
@@ -22,8 +29,30 @@ const DEVICE_REDIRECT_URI = `${ISSUER}/deviceauth/callback`;
 const VERIFICATION_URL = `${ISSUER}/codex/device`;
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
+const CONSUME_RESET_CREDIT_URL = `${RESET_CREDITS_URL}/consume`;
+const RESET_CREDIT_OUTCOMES: readonly ResetCreditOutcome[] = [
+  "reset",
+  "nothing_to_reset",
+  "no_credit",
+  "already_redeemed",
+];
 const MODELS_URL = "https://chatgpt.com/backend-api/codex/models";
-const OPENAI_MODELS_URL = "https://developers.openai.com/api/docs/models";
+const IMAGE_GENERATIONS_URL = "https://chatgpt.com/backend-api/codex/images/generations";
+/**
+ * ChatGPT's models list never includes image generation, and the images endpoint picks its
+ * own model whatever id is sent. Accounts with access get this one entry.
+ */
+const CHATGPT_IMAGES_MODEL: ProviderModel = {
+  id: "chatgpt-images",
+  name: "ChatGPT Images",
+  description: "Image generation and editing on your ChatGPT plan. ChatGPT picks the image model.",
+  inputModalities: ["text", "image"],
+  outputModalities: ["image"],
+  endpoints: ["images/generations", "images/edits"],
+  supportsToolCall: false,
+  available: true,
+  selectable: true,
+};
 const CODEX_RELEASE_URL = "https://registry.npmjs.org/@openai/codex/latest";
 /** Used only when the published Codex release cannot be looked up. */
 const FALLBACK_COMPATIBILITY_VERSION = "0.154.0";
@@ -124,59 +153,22 @@ function normalizeModel(value: unknown): (ProviderModel & { priority: number }) 
   };
 }
 
-function imageModelName(id: string): string {
-  const [prefix, suffix] = id.startsWith("chatgpt-image-")
-    ? ["ChatGPT Image", id.slice("chatgpt-image-".length)]
-    : id.startsWith("dall-e-")
-      ? ["DALL-E", id.slice("dall-e-".length)]
-      : ["GPT Image", id.slice("gpt-image-".length)];
-  const label = suffix
-    .split("-")
-    .map((part) => (/^[a-z]/.test(part) ? part[0]!.toUpperCase() + part.slice(1) : part))
-    .join(" ");
-  return `${prefix} ${label}`.trim();
-}
-
-export function parseOpenAiImageModels(html: string): ProviderModel[] {
-  const ids = new Set<string>();
-  const links = html.matchAll(
-    /href=["'](?:https:\/\/developers\.openai\.com)?\/api\/docs\/models\/([^"'/?#]+)[^"']*["']/gi,
-  );
-  for (const link of links) {
-    const id = decodeURIComponent(link[1] ?? "").toLowerCase();
-    if (/^(?:gpt-image-|chatgpt-image-|dall-e-)/.test(id)) ids.add(id);
-  }
-  return [...ids].map(openAiImageModel);
-}
-
-function openAiImageModel(id: string): ProviderModel {
-  return {
-    id,
-    name: imageModelName(id),
-    inputModalities: ["text", "image"],
-    outputModalities: ["image"],
-    endpoints: ["images/generations", "images/edits"],
-    supportsToolCall: false,
-    available: true,
-    selectable: true,
-  };
-}
-
-async function discoverOpenAiImageModels(
-  fetcher: typeof globalThis.fetch,
+/**
+ * An empty request costs nothing: the backend answers 403 when the account has no image
+ * access, and rejects the missing prompt (400) when it has.
+ */
+async function hasImageAccess(
+  fetch: typeof globalThis.fetch,
   signal: AbortSignal,
-): Promise<ProviderModel[]> {
-  try {
-    const response = await fetcher(OPENAI_MODELS_URL, {
-      headers: { accept: "text/html" },
-      signal,
-    });
-    if (!response.ok) return [];
-    return parseOpenAiImageModels(await response.text());
-  } catch (error) {
-    if (signal.aborted) throw error;
-    return [];
-  }
+): Promise<boolean> {
+  const response = await fetch(IMAGE_GENERATIONS_URL, {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/json" },
+    body: "{}",
+    signal,
+  });
+  await response.body?.cancel();
+  return response.status === 400;
 }
 
 async function normalizeChatGptRequest(request: Request): Promise<Request> {
@@ -562,7 +554,23 @@ export function chatGptProvider(options: ChatGptProviderOptions = {}): ProviderA
       }
       return response;
     },
-    usageFromResponse: (response) => parseChatGptUsageHeaders(response.headers),
+    usageFromResponse(response, request) {
+      const usage = parseChatGptUsageHeaders(response.headers);
+      if (
+        !usage?.meters ||
+        !/\/images\/(?:generations|edits)$/.test(new URL(request.url).pathname)
+      ) {
+        return usage;
+      }
+      // The images endpoints report the image quota in the same headers as the chat limits.
+      return {
+        meters: usage.meters.map((meter) => ({
+          ...meter,
+          id: `images:${meter.id}`,
+          label: `Images / ${meter.label}`,
+        })),
+      };
+    },
     async getUsage({ fetch, signal }) {
       const response = await fetch(USAGE_URL, { headers: { accept: "application/json" }, signal });
       const raw = await responseJson(response, "ChatGPT usage");
@@ -576,23 +584,32 @@ export function chatGptProvider(options: ChatGptProviderOptions = {}): ProviderA
       } catch {}
       return parseChatGptUsage(raw, resetCredits);
     },
+    // The request Codex sends: `redeem_request_id` makes a retry answer for the first try.
+    async useResetCredit({ fetch, signal }, { creditId, requestId }) {
+      const response = await fetch(CONSUME_RESET_CREDIT_URL, {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json" },
+        body: JSON.stringify({ redeem_request_id: requestId, credit_id: creditId }),
+        signal,
+      });
+      return parseResetCreditResult(await responseJson(response, "ChatGPT usage reset"));
+    },
     async getModels({ fetch, signal }) {
       const url = new URL(MODELS_URL);
       url.searchParams.set("client_version", await compatibilityVersion());
-      const response = await fetch(url, { headers: { accept: "application/json" }, signal });
+      const [response, images] = await Promise.all([
+        fetch(url, { headers: { accept: "application/json" }, signal }),
+        hasImageAccess(fetch, signal),
+      ]);
       const raw = await responseJson(response, "ChatGPT models");
-      const models = Array.isArray(raw.models) ? raw.models : [];
-      const languageModels = models
+      const models = (Array.isArray(raw.models) ? raw.models : [])
         .map(normalizeModel)
         .filter((model): model is ProviderModel & { priority: number } => Boolean(model))
         .filter((model) => model.available !== false)
         .sort((left, right) => left.priority - right.priority)
         .map(({ priority: _priority, ...model }) => model);
-      const listed = new Map(languageModels.map((model) => [model.id, model]));
-      for (const model of await discoverOpenAiImageModels(fetcher, signal)) {
-        if (!listed.has(model.id)) listed.set(model.id, model);
-      }
-      return [...listed.values()];
+      const listsImages = models.some((model) => model.outputModalities?.includes("image"));
+      return images && !listsImages ? [...models, CHATGPT_IMAGES_MODEL] : models;
     },
     isPermanentRefreshError(error) {
       return (
@@ -608,4 +625,13 @@ export function chatGptProvider(options: ChatGptProviderOptions = {}): ProviderA
       );
     },
   };
+}
+
+/** ChatGPT's reply to using a reset: `{ code, windows_reset }`. */
+export function parseResetCreditResult(raw: Record<string, unknown>): ResetCreditResult {
+  const outcome = RESET_CREDIT_OUTCOMES.find((value) => value === raw.code);
+  if (!outcome)
+    throw new Error(`ChatGPT usage reset returned an unknown result: ${String(raw.code)}`);
+  const windowsReset = numberValue(raw.windows_reset);
+  return windowsReset == null ? { outcome } : { outcome, windowsReset };
 }

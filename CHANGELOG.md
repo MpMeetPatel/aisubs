@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.5.0 - 2026-11-30
+
+- ChatGPT usage resets can be used, not only counted: `account.useResetCredit({ creditId,
+requestId })` (and `SubscriptionAuth.useResetCredit`) sends the request Codex sends and
+  answers `{ outcome, windowsReset }`, where only `reset` spends the credit. Reuse a
+  `requestId` for retries of one action so a lost reply never spends a second reset. Listed
+  credits now carry `title`, `description` and `resetType`, and `ProviderSummary` reports
+  `supportsResetCredits`. The next `getUsage()` after a use reads the provider again.
+
+- A refresh claim left by a process that stopped mid-refresh no longer blocks the account for
+  good ("Refresh outcome is uncertain… sign in again" on every request): a claim older than the
+  refresh timeout plus a margin is taken over. `claimRefresh` takes an optional `staleAfterMs`.
+
+- ChatGPT lists one `chatgpt-images` model on accounts whose plan includes image generation,
+  checked with an empty images request (403 without access, 400 with it; nothing is generated).
+  ChatGPT picks the image model itself. Image models scraped from OpenAI's API docs are gone:
+  the subscription backend never served them by those names.
+
+- ChatGPT image responses report the daily image quota as `images:` meters ("Images / 1-day
+  limit") instead of overwriting the chat limits that share their headers.
+  `ProviderAdapter.usageFromResponse` now also receives the request. Rate-limit windows of zero
+  minutes are skipped.
+
+- Sign-out no longer leaves token copies in the SQLite operation journal. Upgrades scrub
+  existing journal copies; repeated operations read current credentials without restoring a
+  signed-out account.
+
+- The SQLite stores keep a version for their `aisubs_*` tables in `aisubs_meta` (never
+  `PRAGMA user_version`, which a host sharing the connection owns) and upgrade them through
+  append-only steps in one `BEGIN IMMEDIATE` transaction. Existing tables count as version 1
+  and keep their rows. Tables saved by a newer aisubs are refused with `NewerTablesError`
+  (exported from `aisubs/node`) and left untouched.
+
 ## 0.4.1 - 2026-10-06
 
 - Add `SubscriptionAuth.onUsage(listener)`: usage that provider responses report about

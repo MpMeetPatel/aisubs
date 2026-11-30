@@ -118,6 +118,29 @@ describe("SubscriptionAuth", () => {
     expect(JSON.stringify(summary)).not.toContain("refresh-secret");
   });
 
+  test("using a reset credit makes the next usage read fresh", async () => {
+    const getUsage = vi.fn(async () => ({ meters: [] }));
+    const useResetCredit = vi.fn(async () => ({ outcome: "reset" as const, windowsReset: 1 }));
+    const auth = new SubscriptionAuth(new MemoryCredentialStore(), [
+      adapter({ getUsage, useResetCredit }),
+    ]);
+    await (await auth.signIn("test")).wait();
+    expect(auth.listProviders()[0]?.supportsResetCredits).toBe(true);
+
+    await auth.getUsage("test");
+    const use = { creditId: "credit-1", requestId: "request-1" };
+    await expect(auth.account("test", "default").useResetCredit(use)).resolves.toEqual({
+      outcome: "reset",
+      windowsReset: 1,
+    });
+    expect(useResetCredit).toHaveBeenCalledWith(
+      expect.objectContaining({ credential: expect.any(Object) }),
+      use,
+    );
+    await auth.getUsage("test");
+    expect(getUsage).toHaveBeenCalledTimes(2);
+  });
+
   test("caches private metadata briefly and clears it when the account changes", async () => {
     const getUsage = vi.fn(async () => ({ meters: [] }));
     const getModels = vi.fn(async () => [{ id: "model-1" }]);

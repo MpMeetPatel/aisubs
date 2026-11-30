@@ -84,6 +84,9 @@ function parseChatGptResetCredits(raw: unknown): UsageResetCredits | undefined {
       {
         id: stringValue(item.id),
         status: stringValue(item.status),
+        resetType: stringValue(item.reset_type ?? item.resetType),
+        title: stringValue(item.title),
+        description: stringValue(item.description),
         grantedAt: timestamp(item.granted_at ?? item.grantedAt),
         expiresAt: timestamp(item.expires_at ?? item.expiresAt ?? item.expiry_at ?? item.expiryAt),
       },
@@ -449,6 +452,7 @@ export function parseChatGptUsageHeaders(headers: Headers): ProviderUsageData | 
       const percentUsed = numeric(headers.get(`${prefix}-used-percent`));
       if (percentUsed == null) continue;
       const minutes = numeric(headers.get(`${prefix}-window-minutes`));
+      if (minutes === 0) continue;
       const resetAt = timestamp(headers.get(`${prefix}-reset-at`));
       const name = headers.get(`x-${family}-limit-name`)?.trim();
       const label = windowLabel(minutes != null ? minutes * 60 : undefined);

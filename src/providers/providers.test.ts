@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { createServer } from "node:net";
 import type { OAuthCredential } from "../types.js";
-import { chatGptProvider } from "./chatgpt.js";
+import { chatGptProvider, parseResetCreditResult } from "./chatgpt.js";
 import { copilotProvider } from "./copilot.js";
 import { grokProvider } from "./grok.js";
 import { openCodeGoProvider, openCodeZenProvider, parseOpenCodeGoUsage } from "./opencode.js";
@@ -292,7 +292,8 @@ describe("built-in subscription providers", () => {
       credential: { accessToken: "secret", expiresAt: Date.now() + 60_000 },
       signal: new AbortController().signal,
       fetch: async (input: string | URL | Request) => {
-        versions.push(new URL(String(input)).searchParams.get("client_version"));
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/models")) versions.push(url.searchParams.get("client_version"));
         return Response.json({ models: [] });
       },
     };
@@ -310,6 +311,7 @@ describe("built-in subscription providers", () => {
       credential: { accessToken: "secret", expiresAt: Date.now() + 60_000 },
       signal: new AbortController().signal,
       fetch: async (input) => {
+        if (String(input).endsWith("/images/generations")) return new Response("", { status: 403 });
         expect(new URL(String(input)).searchParams.get("client_version")).toBe("0.154.0");
         return Response.json({
           models: [
@@ -345,42 +347,43 @@ describe("built-in subscription providers", () => {
     ]);
   });
 
-  test("ChatGPT adds current image models from OpenAI's live model index", async () => {
-    const provider = chatGptProvider({
-      fetch: async () =>
-        new Response(`
-          <a href="/api/docs/models/gpt-image-2.5-sunburst">Sunburst</a>
-          <a href="https://developers.openai.com/api/docs/models/gpt-image-2.5-flare">Flare</a>
-        `),
-    });
-    const models = await provider.getModels!({
-      credential: { accessToken: "secret", expiresAt: Date.now() + 60_000 },
-      signal: new AbortController().signal,
-      fetch: async () => Response.json({ models: [] }),
-    });
-    expect(models).toEqual([
-      {
-        id: "gpt-image-2.5-sunburst",
-        name: "GPT Image 2.5 Sunburst",
-        inputModalities: ["text", "image"],
-        outputModalities: ["image"],
-        endpoints: ["images/generations", "images/edits"],
-        supportsToolCall: false,
-        available: true,
-        selectable: true,
-      },
-      {
-        id: "gpt-image-2.5-flare",
-        name: "GPT Image 2.5 Flare",
-        inputModalities: ["text", "image"],
-        outputModalities: ["image"],
-        endpoints: ["images/generations", "images/edits"],
-        supportsToolCall: false,
-        available: true,
-        selectable: true,
-      },
-    ]);
+  test("ChatGPT lists its images model only when the images endpoint accepts the account", async () => {
+    const provider = chatGptProvider({ fetch: async () => new Response("unexpected") });
+    const listed = (imageStatus: number) =>
+      provider.getModels!({
+        credential: { accessToken: "secret", expiresAt: Date.now() + 60_000 },
+        signal: new AbortController().signal,
+        fetch: async (input, init) => {
+          if (String(input).endsWith("/images/generations")) {
+            expect(init?.body).toBe("{}");
+            return Response.json({ error: { param: "prompt" } }, { status: imageStatus });
+          }
+          return Response.json({ models: [{ slug: "gpt-test" }] });
+        },
+      });
+    expect((await listed(400)).map((model) => model.id)).toEqual(["gpt-test", "chatgpt-images"]);
+    expect((await listed(403)).map((model) => model.id)).toEqual(["gpt-test"]);
   });
+
+  test("ChatGPT keeps the image quota apart from the chat limits", () => {
+    const provider = chatGptProvider();
+    const headers = new Headers({
+      "x-codex-primary-used-percent": "2",
+      "x-codex-primary-window-minutes": "1440",
+      "x-codex-secondary-used-percent": "0",
+      "x-codex-secondary-window-minutes": "0",
+    });
+    const usage = (path: string) =>
+      provider.usageFromResponse!(
+        new Response(null, { headers }),
+        new Request(`https://chatgpt.com/backend-api/codex/${path}`),
+      )?.meters.map(({ id, label }) => ({ id, label }));
+    expect(usage("images/edits")).toEqual([
+      { id: "images:primary", label: "Images / 1-day limit" },
+    ]);
+    expect(usage("responses")).toEqual([{ id: "primary", label: "1-day limit" }]);
+  });
+
   test("ChatGPT preserves account metadata and stores a rotated refresh token", async () => {
     const fetcher = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
       Response.json({
@@ -548,14 +551,31 @@ describe("built-in subscription providers", () => {
       expect((await make(...args)).headers.get("x-codex-turn-state")).toBeNull();
   });
 
-  test("ChatGPT exposes reset-credit expiry", async () => {
+  test("ChatGPT lists reset credits and uses one the way Codex does", async () => {
     const provider = chatGptProvider();
-    const fetcher = vi.fn(async (input: string | URL | Request) => {
+    const consumed: unknown[] = [];
+    const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith("/rate-limit-reset-credits/consume")) {
+        expect(init?.method).toBe("POST");
+        consumed.push(JSON.parse(String(init?.body)));
+        return Response.json({ code: "reset", credit: { id: "credit-1" }, windows_reset: 2 });
+      }
       if (url.endsWith("/rate-limit-reset-credits")) {
+        // Codex's own example reply.
         return Response.json({
           available_count: 1,
-          credits: [{ id: "reset-1", expires_at: "2026-09-01T00:00:00Z" }],
+          credits: [
+            {
+              id: "credit-1",
+              reset_type: "codex_rate_limits",
+              status: "available",
+              granted_at: "2026-06-17T00:00:00Z",
+              expires_at: "2026-07-17T00:00:00Z",
+              title: "Full reset (Weekly + 5 hr)",
+              description: "Ready to redeem",
+            },
+          ],
         });
       }
       return Response.json({
@@ -574,9 +594,32 @@ describe("built-in subscription providers", () => {
     await expect(provider.getUsage!(context)).resolves.toMatchObject({
       resetCredits: {
         availableCount: 1,
-        credits: [{ id: "reset-1", expiresAt: Date.parse("2026-09-01T00:00:00Z") }],
+        credits: [
+          {
+            id: "credit-1",
+            status: "available",
+            resetType: "codex_rate_limits",
+            title: "Full reset (Weekly + 5 hr)",
+            description: "Ready to redeem",
+            grantedAt: Date.parse("2026-06-17T00:00:00Z"),
+            expiresAt: Date.parse("2026-07-17T00:00:00Z"),
+          },
+        ],
       },
     });
+    await expect(
+      provider.useResetCredit!(context, { creditId: "credit-1", requestId: "redeem-1" }),
+    ).resolves.toEqual({ outcome: "reset", windowsReset: 2 });
+    expect(consumed).toEqual([{ redeem_request_id: "redeem-1", credit_id: "credit-1" }]);
+  });
+
+  test("ChatGPT reset results spend nothing unless the code says reset", () => {
+    for (const code of ["nothing_to_reset", "no_credit", "already_redeemed"] as const)
+      expect(parseResetCreditResult({ code, windows_reset: 0 })).toEqual({
+        outcome: code,
+        windowsReset: 0,
+      });
+    expect(() => parseResetCreditResult({ code: "something_new" })).toThrow(/unknown result/);
   });
 
   test("Copilot preserves enterprise configuration during refresh", async () => {

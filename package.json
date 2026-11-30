@@ -1,6 +1,6 @@
 {
   "name": "aisubs",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Connect AI provider accounts and use those subscriptions from any local tool or as api.",
   "keywords": [
     "ai",

@@ -10,6 +10,7 @@ const provider = (id: string): Provider => ({
   supportsProxy: true,
   supportsUsage: false,
   supportsModels: true,
+  supportsResetCredits: false,
 });
 
 describe("modelApi", () => {

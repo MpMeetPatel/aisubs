@@ -48,6 +48,11 @@ export interface CoordinatedCredentialStore extends CredentialStore {
     expectedGeneration: number;
     claimId: string;
     operationId: string;
+    /**
+     * A claim at least this old is left from a refresh that never finished (its process stopped
+     * mid-refresh): this claim replaces it. Unset, a claim stays until a commit or sign-in.
+     */
+    staleAfterMs?: number;
   }): Promise<"claimed" | "busy" | "changed" | "missing">;
   commitRefresh(input: {
     provider: ProviderId;
@@ -79,9 +84,36 @@ export interface UsageFact {
 
 export interface UsageResetCredit {
   id?: string;
+  /** The provider's word for it: ChatGPT lists usable ones as `available`. */
   status?: string;
+  /** What the reset clears, e.g. ChatGPT's `codex_rate_limits`. */
+  resetType?: string;
+  /** The provider's name for it, e.g. "Full reset (Weekly + 5 hr)". */
+  title?: string;
+  description?: string;
   grantedAt?: number;
   expiresAt?: number;
+}
+
+/**
+ * What using a reset did, in the provider's words: `reset` cleared limits (`windowsReset` of
+ * them); the others spent nothing.
+ */
+export type ResetCreditOutcome = "reset" | "nothing_to_reset" | "no_credit" | "already_redeemed";
+
+export interface ResetCreditUse {
+  /** The reset to use, from `ProviderUsage.resetCredits.credits`. */
+  creditId: string;
+  /**
+   * Names this attempt, so a retry after a lost reply is answered for the first try instead of
+   * spending a second reset. Make one per user action and reuse it for that action's retries.
+   */
+  requestId: string;
+}
+
+export interface ResetCreditResult {
+  outcome: ResetCreditOutcome;
+  windowsReset?: number;
 }
 
 export interface UsageResetCredits {
@@ -211,8 +243,10 @@ export interface ProviderAdapter {
    * Usage a model response reports about itself (rate-limit or quota headers), so meters stay
    * current with no extra request. Only the meters the response mentions; `null` when none.
    */
-  usageFromResponse?(response: Response): ProviderUsageData | null;
+  usageFromResponse?(response: Response, request: Request): ProviderUsageData | null;
   getModels?(context: ProviderUsageContext): Promise<ProviderModel[]>;
+  /** Spend one of the reset credits `getUsage` lists. */
+  useResetCredit?(context: ProviderUsageContext, use: ResetCreditUse): Promise<ResetCreditResult>;
   isPermanentRefreshError?(error: unknown): boolean;
 }
 
@@ -228,6 +262,7 @@ export interface ProviderSummary {
   supportsProxy: boolean;
   supportsUsage: boolean;
   supportsModels: boolean;
+  supportsResetCredits: boolean;
 }
 
 export interface Session {

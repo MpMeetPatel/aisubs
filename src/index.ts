@@ -41,6 +41,9 @@ export type {
   SubscriptionAccountDetails,
   UsageFact,
   UsageMeter,
+  ResetCreditOutcome,
+  ResetCreditResult,
+  ResetCreditUse,
   UsageResetCredit,
   UsageResetCredits,
 } from "./types.js";
