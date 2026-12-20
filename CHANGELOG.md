@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.1 - 2026-12-20
+
+- ChatGPT plans read as Codex names them in `/status` instead of the raw token value: `plus` is
+  "Plus", `prolite` "Pro 100", `pro` "Pro 200", `promax` "Pro 500", `team` "Business" and
+  `business` "Enterprise". This applies to `account.plan` at sign-in and refresh (a plan saved
+  raw is renamed then too) and to `plan` in usage. Unknown values are title-cased as before.
+
+- GitHub Copilot plans follow VS Code's rules exactly: the free and student SKUs, then
+  `copilot_plan` (`individual` Pro, `individual_pro` Pro+, `individual_max` Max, `business`,
+  `enterprise`, `individual_edu` Student). The SKU is no longer searched for words like "max" or
+  "plus", which could name the wrong plan; an account with no `copilot_plan` reports none.
+
 ## 0.5.0 - 2026-11-30
 
 - ChatGPT usage resets can be used, not only counted: `account.useResetCredit({ creditId,
