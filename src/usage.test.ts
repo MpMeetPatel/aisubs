@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
+  chatGptPlanName,
+  copilotPlanName,
   mergeObservedUsage,
   parseChatGptUsage,
   parseChatGptUsageHeaders,
@@ -108,6 +110,35 @@ describe("normalized provider usage", () => {
       ],
       facts: [{ label: "Usage accounting", value: "AI credits" }],
     });
+  });
+
+  test("names ChatGPT plans as Codex does, leaving already-named plans unchanged", () => {
+    expect(
+      ["prolite", "pro", "promax", "team", "business", "Business", "Pro 200", "new_plan"].map(
+        chatGptPlanName,
+      ),
+    ).toEqual([
+      "Pro 100",
+      "Pro 200",
+      "Pro 500",
+      "Business",
+      "Enterprise",
+      "Business",
+      "Pro 200",
+      "New Plan",
+    ]);
+  });
+
+  test("names Copilot plans by copilot_plan, not by guessing from the SKU", () => {
+    expect(
+      [
+        { access_type_sku: "plus_monthly_subscriber_quota", copilot_plan: "individual_pro" },
+        { access_type_sku: "max_monthly_subscriber_quota", copilot_plan: "individual_max" },
+        { access_type_sku: "free_educational_quota", copilot_plan: "individual" },
+        { access_type_sku: "copilot_enterprise_seat_quota", copilot_plan: "business" },
+        { access_type_sku: "monthly_subscriber_quota" },
+      ].map(copilotPlanName),
+    ).toEqual(["Pro+", "Max", "Student", "Business", undefined]);
   });
 
   test("normalizes the legacy Copilot free quota shape", () => {

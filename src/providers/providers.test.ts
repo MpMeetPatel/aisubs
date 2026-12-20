@@ -250,7 +250,7 @@ describe("built-in subscription providers", () => {
         id: "acct-1",
         email: "person@example.com",
         label: "person@example.com",
-        plan: "plus",
+        plan: "Plus",
       },
     });
   });
@@ -403,7 +403,7 @@ describe("built-in subscription providers", () => {
     );
     expect(refreshed).toMatchObject({
       refreshToken: "rotated",
-      account: { id: "acct-1", plan: "pro" },
+      account: { id: "acct-1", plan: "Pro 200" },
     });
   });
 

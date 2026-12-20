@@ -31,6 +31,40 @@ function title(value: string): string {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+// Codex's /status labels (codex-rs/tui/src/subscription.rs). Keys are the backend's lowercase values,
+// so an already-named plan ("Business") passes through unchanged.
+const CHATGPT_PLANS: Readonly<Record<string, string>> = {
+  free: "Free",
+  go: "Go",
+  plus: "Plus",
+  pro: "Pro 200",
+  prolite: "Pro 100",
+  promax: "Pro 500",
+  team: "Business",
+  self_serve_business_usage_based: "Business",
+  self_serve_business_prolite: "Business Premium",
+  business: "Enterprise",
+  enterprise: "Enterprise",
+  hc: "Enterprise",
+  ent26: "Enterprise",
+  enterprise_cbp_usage_based: "Enterprise",
+  enterprise_cbp_automation: "Enterprise (Automation)",
+  hc_consumption: "Enterprise",
+  law: "Enterprise",
+  finserv: "Enterprise",
+  edu: "Edu",
+  education: "Edu",
+  edu_plus: "Edu Plus",
+  edu_pro: "Edu Pro",
+  sci: "Academic Researchers",
+  sci_plus: "Academic Researchers Plus",
+};
+
+export function chatGptPlanName(plan: string | undefined): string | undefined {
+  if (!plan) return undefined;
+  return Object.hasOwn(CHATGPT_PLANS, plan) ? CHATGPT_PLANS[plan] : title(plan);
+}
+
 function grokPlan(value: string): string {
   const plan = value.trim();
   const known: Record<string, string> = {
@@ -169,7 +203,7 @@ export function parseChatGptUsage(
     if (balance) facts.push({ label: "Credit balance", value: balance });
   }
   if (!meters.length && !facts.length) return null;
-  const displayPlan = plan ? title(plan) : undefined;
+  const displayPlan = chatGptPlanName(plan);
   return {
     plan: displayPlan,
     account:
@@ -188,22 +222,24 @@ const COPILOT_LABELS: Record<string, string> = {
   completions: "Inline suggestions",
 };
 
+// VS Code's entitlement rules (chatEntitlementService.ts): the free SKUs first, then copilot_plan.
+const COPILOT_PLANS: Readonly<Record<string, string>> = {
+  individual_edu: "Student",
+  individual: "Pro",
+  individual_pro: "Pro+",
+  individual_max: "Max",
+  business: "Business",
+  enterprise: "Enterprise",
+};
+
 export function copilotPlanName(raw: unknown): string | undefined {
   if (!isRecord(raw)) return undefined;
-  const sku = stringValue(raw.access_type_sku)?.toLowerCase() ?? "";
-  const plan = stringValue(raw.copilot_plan)?.toLowerCase() ?? "";
+  const sku = stringValue(raw.access_type_sku);
   if (sku === "free_limited_copilot") return "Free";
-  if (sku === "free_educational_quota" || plan === "individual_edu") return "Student";
-  if (sku.includes("enterprise") || plan === "enterprise") return "Enterprise";
-  if (sku.includes("business") || sku.includes("standalone_seat") || plan === "business") {
-    return "Business";
-  }
-  if (sku.includes("max") || plan === "individual_max") return "Max";
-  if (sku.includes("plus") || plan === "individual_pro") return "Pro+";
-  if (sku.includes("subscriber") || sku.includes("individual") || plan === "individual") {
-    return "Pro";
-  }
-  return plan ? title(plan) : sku ? title(sku) : undefined;
+  if (sku === "free_educational_quota") return "Student";
+  const plan = stringValue(raw.copilot_plan);
+  if (!plan) return undefined;
+  return Object.hasOwn(COPILOT_PLANS, plan) ? COPILOT_PLANS[plan] : title(plan);
 }
 
 function copilotMeter(id: string, snapshot: Record<string, unknown>, resetAt?: number): UsageMeter {

@@ -8,7 +8,7 @@ import type {
   ResetCreditOutcome,
   ResetCreditResult,
 } from "../types.js";
-import { parseChatGptUsage, parseChatGptUsageHeaders } from "../usage.js";
+import { chatGptPlanName, parseChatGptUsage, parseChatGptUsageHeaders } from "../usage.js";
 import {
   abortableDelay,
   bearerRequest,
@@ -117,7 +117,9 @@ function credentialFromTokens(
         previous?.account?.label ??
         previous?.account?.email,
       email: stringValue(decodeJwt(idToken).email) ?? previous?.account?.email,
-      plan: stringValue(authClaims(idToken).chatgpt_plan_type) ?? previous?.account?.plan,
+      plan: chatGptPlanName(
+        stringValue(authClaims(idToken).chatgpt_plan_type) ?? previous?.account?.plan,
+      ),
     },
   };
 }
